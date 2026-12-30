@@ -4,6 +4,7 @@ import { Conversation } from '../models/Conversation.js';
 import { Report } from '../models/Report.js';
 import { redactSensitiveData } from '../services/redactor.js';
 import { analyzeConversation } from '../services/gemini.service.js';
+import { syncReportToGitHub } from '../services/github.service.js';
 import { chatRateLimiter } from '../middleware/rateLimiter.js';
 import { env } from '../config/env.js';
 
@@ -143,10 +144,35 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
       conversation.status = isLowConfidence ? 'needs_review' : 'submitted';
       conversation.reportId = report._id;
 
+      let finalReport = report;
+      const githubConfigured =
+        env.githubToken &&
+        env.githubToken !== 'your_github_pat_here' &&
+        env.githubOwner &&
+        env.githubOwner !== 'your_github_username_or_org' &&
+        env.githubRepo &&
+        env.githubRepo !== 'your_target_repo';
+
+      if (!isLowConfidence && githubConfigured) {
+        try {
+          const syncResult = await syncReportToGitHub(report._id);
+          if (syncResult?.report) {
+            finalReport = syncResult.report;
+          }
+        } catch (syncErr) {
+          console.error('Auto GitHub sync failed (report remains approved for retry):', syncErr.message);
+        }
+      }
+
       const label = decision.intent === 'bug' ? 'bug report' : 'feature request';
-      const replyText = isLowConfidence
-        ? `Thanks! I logged your ${label} ("${decision.title}") and placed it in our admin review queue for verification.`
-        : `Thanks! I extracted your ${label} ("${decision.title}", component: ${decision.component}, severity: ${report.aiPrediction.severity}).`;
+      let replyText;
+      if (isLowConfidence) {
+        replyText = `Thanks! I logged your ${label} ("${decision.title}") and placed it in our admin review queue for verification.`;
+      } else if (finalReport.github?.issueUrl) {
+        replyText = `Thanks! I logged your ${label} ("${decision.title}") and created GitHub issue #${finalReport.github.issueNumber}: ${finalReport.github.issueUrl}`;
+      } else {
+        replyText = `Thanks! I extracted your ${label} ("${decision.title}", component: ${decision.component}, severity: ${report.aiPrediction.severity}).`;
+      }
 
       conversation.messages.push({
         role: 'assistant',
@@ -154,12 +180,14 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
       });
 
       reportSummary = {
-        id: report._id,
+        id: finalReport._id,
         type: decision.intent,
-        status: report.status,
+        status: finalReport.status,
         component: decision.component,
-        severity: report.aiPrediction.severity,
+        severity: finalReport.aiPrediction.severity,
         confidence: decision.confidence,
+        issueNumber: finalReport.github?.issueNumber || null,
+        issueUrl: finalReport.github?.issueUrl || '',
       };
     }
 

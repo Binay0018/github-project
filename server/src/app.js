@@ -1,10 +1,14 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import mongoose from 'mongoose';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import chatRoutes from './routes/chat.routes.js';
+import authRoutes from './routes/auth.routes.js';
+import adminRoutes from './routes/admin.routes.js';
+import webhookRoutes from './routes/webhook.routes.js';
 
 const app = express();
 
@@ -15,7 +19,16 @@ app.use(
     credentials: true,
   })
 );
+
+// Raw body must be preserved for GitHub HMAC-SHA256 webhook signature verification
+app.use(
+  '/api/webhooks',
+  express.raw({ type: 'application/json', limit: '1mb' }),
+  webhookRoutes
+);
+
 app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
 
 // Healthcheck endpoint
 app.get('/api/health', (_req, res) => {
@@ -38,6 +51,8 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/chat', chatRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/admin', adminRoutes);
 
 app.use(errorHandler);
 
