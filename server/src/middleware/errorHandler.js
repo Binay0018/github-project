@@ -6,7 +6,10 @@ export function errorHandler(err, req, res, _next) {
     console.error(`[ERROR] ${req.method} ${req.originalUrl}:`, err);
   }
 
-  res.status(status).json({
-    error: message,
-  });
+  const payload = { error: message };
+  if (typeof err.code === 'string' && err.code) {
+    payload.code = err.code;
+  }
+
+  res.status(status).json(payload);
 }

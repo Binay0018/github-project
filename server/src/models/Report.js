@@ -21,6 +21,8 @@ const reportSchema = new mongoose.Schema(
         'pending_review',
         'approved',
         'creating_issue',
+        'duplicate_linking',
+        'duplicate_linked',
         'synced',
         'closed',
         'rejected',
@@ -31,7 +33,13 @@ const reportSchema = new mongoose.Schema(
     },
     reviewReason: {
       type: String,
-      enum: ['none', 'low_confidence', 'matched_closed_issue', 'random_audit'],
+      enum: [
+        'none',
+        'low_confidence',
+        'matched_closed_issue',
+        'duplicate_check_failed',
+        'random_audit',
+      ],
       default: 'none',
       index: true,
     },
@@ -68,7 +76,21 @@ const reportSchema = new mongoose.Schema(
       duplicateMatch: {
         isDuplicate: { type: Boolean, default: false },
         matchedIssueNumber: { type: Number, default: null },
+        matchedIssueUrl: { type: String, default: '' },
+        matchedIssueTitle: { type: String, default: '' },
+        matchedIssueState: {
+          type: String,
+          enum: ['open', 'closed', null],
+          default: null,
+        },
         similarity: { type: Number, default: 0 },
+        comparisonVerdict: {
+          type: String,
+          enum: ['same', 'different', 'unsure', null],
+          default: null,
+        },
+        comparisonReason: { type: String, default: '' },
+        checkedAt: { type: Date, default: null },
       },
     },
     adminReview: {
@@ -91,6 +113,11 @@ const reportSchema = new mongoose.Schema(
           'missed_duplicate',
           null,
         ],
+        default: null,
+      },
+      duplicateDecision: {
+        type: String,
+        enum: ['create_new', 'link_matched', null],
         default: null,
       },
       actualIssueNumber: { type: Number, default: null },

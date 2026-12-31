@@ -63,4 +63,27 @@ describe('redactSensitiveData', () => {
     assert.equal(redactSensitiveData(normal4), normal4);
     assert.equal(redactSensitiveData(normal5), normal5);
   });
+
+  it('redacts OTP and PIN phrases without touching normal OTP bug descriptions', () => {
+    assert.equal(
+      redactSensitiveData('my otp is 482910'),
+      'my otp is [REDACTED_SECRET]'
+    );
+    assert.equal(
+      redactSensitiveData('otp=991122'),
+      'otp=[REDACTED_SECRET]'
+    );
+    assert.equal(
+      redactSensitiveData('mera otp 482910 hai'),
+      'mera otp [REDACTED_SECRET] hai'
+    );
+    assert.equal(
+      redactSensitiveData('OTP is not arriving on mobile'),
+      'OTP is not arriving on mobile'
+    );
+    assert.equal(
+      redactSensitiveData('mera otp nahi aa raha'),
+      'mera otp nahi aa raha'
+    );
+  });
 });

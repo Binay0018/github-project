@@ -8,7 +8,12 @@
     "dev": "node --watch server.js",
     "start": "node server.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
-    "test": "node --test tests/*.test.js"
+    "check:env": "node src/scripts/checkEnv.js",
+    "test:ai": "node src/scripts/testAiLive.js",
+    "index:issues": "node src/scripts/indexGithubIssues.js",
+    "test:similarity": "node src/scripts/testEmbeddingSimilarity.js",
+    "test": "node --test tests/*.test.js",
+    "test:live": "node --test tests/live/*.test.js"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

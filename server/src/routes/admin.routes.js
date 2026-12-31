@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { requireAdmin } from '../middleware/auth.js';
 import {
   approveAndSyncReport,
+  createNewIssueFromReview,
   getDashboardStats,
   getReportWithConversation,
+  linkMatchedIssueReport,
   listReports,
   rejectReport,
 } from '../services/report.service.js';
@@ -26,6 +28,40 @@ const approveBodySchema = z.object({
   severity: z.enum(['low', 'medium', 'high', 'critical']).optional(),
   component: z.enum(['auth', 'ui', 'api', 'payments', 'other']).optional(),
 });
+
+function getGithubDeps(req) {
+  const deps = {};
+  if (req.app.locals.githubOctokit) deps.octokit = req.app.locals.githubOctokit;
+  if (req.app.locals.duplicateDetector) {
+    deps.duplicateDetector = req.app.locals.duplicateDetector;
+  }
+  if (req.app.locals.embedText) deps.embedText = req.app.locals.embedText;
+  if (req.app.locals.embeddingClient) {
+    deps.embeddingClient = req.app.locals.embeddingClient;
+  }
+  if (req.app.locals.issueVectorModel) {
+    deps.issueVectorModel = req.app.locals.issueVectorModel;
+  }
+  if (req.app.locals.routingLock !== undefined) {
+    deps.routingLock = req.app.locals.routingLock;
+  }
+  if (req.app.locals.duplicateThreshold !== undefined) {
+    deps.duplicateThreshold = req.app.locals.duplicateThreshold;
+  }
+  if (req.app.locals.duplicateReviewThreshold !== undefined) {
+    deps.duplicateReviewThreshold = req.app.locals.duplicateReviewThreshold;
+  }
+  if (req.app.locals.duplicateAutoLinkThreshold !== undefined) {
+    deps.duplicateAutoLinkThreshold = req.app.locals.duplicateAutoLinkThreshold;
+  }
+  if (req.app.locals.compareDuplicate) {
+    deps.compareDuplicate = req.app.locals.compareDuplicate;
+  }
+  if (req.app.locals.compareDuplicateClient) {
+    deps.compareDuplicateClient = req.app.locals.compareDuplicateClient;
+  }
+  return deps;
+}
 
 router.get('/stats', async (_req, res, next) => {
   try {
@@ -74,7 +110,43 @@ router.post('/reports/:id/approve', async (req, res, next) => {
     const result = await approveAndSyncReport(
       req.params.id,
       parsed.data,
-      req.admin.id
+      req.admin.id,
+      getGithubDeps(req)
+    );
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reports/:id/create-new-issue', async (req, res, next) => {
+  try {
+    const parsed = approveBodySchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid report edit payload.',
+        details: parsed.error.flatten(),
+      });
+    }
+
+    const result = await createNewIssueFromReview(
+      req.params.id,
+      parsed.data,
+      req.admin.id,
+      getGithubDeps(req)
+    );
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reports/:id/link-matched-issue', async (req, res, next) => {
+  try {
+    const result = await linkMatchedIssueReport(
+      req.params.id,
+      req.admin.id,
+      getGithubDeps(req)
     );
     res.json(result);
   } catch (err) {

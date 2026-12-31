@@ -9,6 +9,11 @@ import {
   approveAndSyncReport,
   rejectReport,
 } from '../src/services/report.service.js';
+import {
+  createMemoryIssueVectorModel,
+  fakeEmbedText,
+  noDuplicateDetector,
+} from './helpers/phase5.js';
 
 describe('GitHub sync, idempotency, approval, and rejection', () => {
   const originalFindOneAndUpdate = Report.findOneAndUpdate;
@@ -98,6 +103,10 @@ describe('GitHub sync, idempotency, approval, and rejection', () => {
       repo: 'repo',
       octokit: mockOctokit,
       assigneeMap: { auth: 'alice-auth' },
+      routingLock: null,
+      duplicateDetector: noDuplicateDetector,
+      embedText: fakeEmbedText,
+      issueVectorModel: createMemoryIssueVectorModel(),
     });
 
     assert.equal(result.alreadySynced, false);
@@ -155,6 +164,10 @@ describe('GitHub sync, idempotency, approval, and rejection', () => {
       owner: 'org',
       repo: 'repo',
       octokit: mockOctokit,
+      routingLock: null,
+      duplicateDetector: noDuplicateDetector,
+      embedText: fakeEmbedText,
+      issueVectorModel: createMemoryIssueVectorModel(),
     });
 
     assert.equal(createCalled, false);

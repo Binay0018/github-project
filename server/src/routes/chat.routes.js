@@ -2,11 +2,15 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { Conversation } from '../models/Conversation.js';
 import { Report } from '../models/Report.js';
-import { redactSensitiveData } from '../services/redactor.js';
+import {
+  redactSensitiveData,
+  redactSensitiveDataDetailed,
+} from '../services/redactor.js';
 import { analyzeConversation } from '../services/gemini.service.js';
 import { syncReportToGitHub } from '../services/github.service.js';
 import { chatRateLimiter } from '../middleware/rateLimiter.js';
 import { env } from '../config/env.js';
+import { isPlaceholderValue } from '../config/envUtils.js';
 
 const router = Router();
 
@@ -14,6 +18,33 @@ const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const MAX_MESSAGE_LENGTH = 4000;
+const REDACTION_WARNING =
+  'Sensitive data was detected and redacted before saving or sending it.';
+
+function redactValue(value) {
+  return typeof value === 'string' ? redactSensitiveData(value) : value;
+}
+
+/**
+ * Defense in depth: even AI-generated report fields are redacted before they
+ * are persisted or later sent to GitHub.
+ */
+function redactDecisionFields(decision) {
+  if (!decision || typeof decision !== 'object') return decision;
+  return {
+    ...decision,
+    followUpQuestion: redactValue(decision.followUpQuestion),
+    answer: redactValue(decision.answer),
+    title: redactValue(decision.title),
+    summary: redactValue(decision.summary),
+    expected: redactValue(decision.expected),
+    actual: redactValue(decision.actual),
+    browser: redactValue(decision.browser),
+    steps: Array.isArray(decision.steps)
+      ? decision.steps.map(redactValue)
+      : decision.steps,
+  };
+}
 
 /**
  * POST /api/chat
@@ -23,6 +54,13 @@ const MAX_MESSAGE_LENGTH = 4000;
  */
 router.post('/', chatRateLimiter, async (req, res, next) => {
   try {
+    // app.locals lets tests inject deterministic AI/GitHub dependencies while
+    // production always uses the imported services.
+    const analyze =
+      req.app.locals.analyzeConversation || analyzeConversation;
+    const syncToGitHub =
+      req.app.locals.syncReportToGitHub || syncReportToGitHub;
+
     const { message, sessionId: incomingSessionId } = req.body || {};
 
     if (typeof message !== 'string' || !message.trim()) {
@@ -39,8 +77,10 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
       return res.status(400).json({ error: 'Invalid sessionId format.' });
     }
 
-    // Redact emails, passwords, and tokens BEFORE saving to MongoDB or sending to AI
-    const redactedMessage = redactSensitiveData(message.trim());
+    // Redact emails, passwords, OTPs, and tokens BEFORE saving to MongoDB or sending to AI
+    const redaction = redactSensitiveDataDetailed(message.trim());
+    const redactedMessage = redaction.text;
+    const warnings = redaction.redacted ? [REDACTION_WARNING] : [];
 
     let conversation = null;
     if (incomingSessionId) {
@@ -59,6 +99,7 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
         sessionId: conversation.sessionId,
         status: conversation.status,
         followUpCount: conversation.followUpCount,
+        maxFollowUps: env.maxFollowUps,
         messages: [
           ...conversation.messages,
           {
@@ -68,26 +109,35 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
           },
         ],
         notifications: conversation.notifications,
+        warnings: [],
+        redaction: { applied: false, categories: [] },
       });
     }
 
     conversation.messages.push({
       role: 'user',
       content: redactedMessage,
+      redacted: redaction.redacted,
     });
 
-    const decision = await analyzeConversation(
-      conversation.messages,
-      conversation.followUpCount
+    const decision = redactDecisionFields(
+      await analyze(conversation.messages, conversation.followUpCount)
     );
 
     let reportSummary = null;
 
     if (decision.intent === 'need_info') {
+      if (conversation.followUpCount >= env.maxFollowUps) {
+        const err = new Error(
+          `Follow-up limit reached (${env.maxFollowUps}).`
+        );
+        err.statusCode = 502;
+        throw err;
+      }
       conversation.followUpCount += 1;
       conversation.messages.push({
         role: 'assistant',
-        content: decision.followUpQuestion,
+        content: redactSensitiveData(decision.followUpQuestion),
       });
     } else if (decision.intent === 'question') {
       const report = await Report.create({
@@ -110,7 +160,7 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
       conversation.reportId = report._id;
       conversation.messages.push({
         role: 'assistant',
-        content: decision.answer,
+        content: redactSensitiveData(decision.answer),
       });
       reportSummary = {
         id: report._id,
@@ -146,16 +196,49 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
 
       let finalReport = report;
       const githubConfigured =
-        env.githubToken &&
-        env.githubToken !== 'your_github_pat_here' &&
-        env.githubOwner &&
-        env.githubOwner !== 'your_github_username_or_org' &&
-        env.githubRepo &&
-        env.githubRepo !== 'your_target_repo';
+        !isPlaceholderValue(env.githubToken) &&
+        !isPlaceholderValue(env.githubOwner) &&
+        !isPlaceholderValue(env.githubRepo);
 
       if (!isLowConfidence && githubConfigured) {
         try {
-          const syncResult = await syncReportToGitHub(report._id);
+          const syncDeps = {};
+          if (req.app.locals.githubOctokit) {
+            syncDeps.octokit = req.app.locals.githubOctokit;
+          }
+          if (req.app.locals.duplicateDetector) {
+            syncDeps.duplicateDetector = req.app.locals.duplicateDetector;
+          }
+          if (req.app.locals.embedText) syncDeps.embedText = req.app.locals.embedText;
+          if (req.app.locals.embeddingClient) {
+            syncDeps.embeddingClient = req.app.locals.embeddingClient;
+          }
+          if (req.app.locals.issueVectorModel) {
+            syncDeps.issueVectorModel = req.app.locals.issueVectorModel;
+          }
+          if (req.app.locals.routingLock !== undefined) {
+            syncDeps.routingLock = req.app.locals.routingLock;
+          }
+          if (req.app.locals.duplicateThreshold !== undefined) {
+            syncDeps.duplicateThreshold = req.app.locals.duplicateThreshold;
+          }
+          if (req.app.locals.duplicateReviewThreshold !== undefined) {
+            syncDeps.duplicateReviewThreshold =
+              req.app.locals.duplicateReviewThreshold;
+          }
+          if (req.app.locals.duplicateAutoLinkThreshold !== undefined) {
+            syncDeps.duplicateAutoLinkThreshold =
+              req.app.locals.duplicateAutoLinkThreshold;
+          }
+          if (req.app.locals.compareDuplicate) {
+            syncDeps.compareDuplicate = req.app.locals.compareDuplicate;
+          }
+          if (req.app.locals.compareDuplicateClient) {
+            syncDeps.compareDuplicateClient =
+              req.app.locals.compareDuplicateClient;
+          }
+
+          const syncResult = await syncToGitHub(report._id, syncDeps);
           if (syncResult?.report) {
             finalReport = syncResult.report;
           }
@@ -164,19 +247,30 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
         }
       }
 
+      if (finalReport.status === 'pending_review') {
+        conversation.status = 'needs_review';
+      }
+
       const label = decision.intent === 'bug' ? 'bug report' : 'feature request';
       let replyText;
       if (isLowConfidence) {
         replyText = `Thanks! I logged your ${label} ("${decision.title}") and placed it in our admin review queue for verification.`;
+      } else if (
+        finalReport.status === 'duplicate_linked' &&
+        finalReport.github?.issueUrl
+      ) {
+        replyText = `Thanks! I logged your ${label} ("${decision.title}") and linked it to existing GitHub issue #${finalReport.github.issueNumber}: ${finalReport.github.issueUrl}`;
       } else if (finalReport.github?.issueUrl) {
         replyText = `Thanks! I logged your ${label} ("${decision.title}") and created GitHub issue #${finalReport.github.issueNumber}: ${finalReport.github.issueUrl}`;
+      } else if (finalReport.status === 'pending_review') {
+        replyText = `Thanks! I logged your ${label} ("${decision.title}") and sent it to our admin review queue for a duplicate check.`;
       } else {
         replyText = `Thanks! I extracted your ${label} ("${decision.title}", component: ${decision.component}, severity: ${report.aiPrediction.severity}).`;
       }
 
       conversation.messages.push({
         role: 'assistant',
-        content: replyText,
+        content: redactSensitiveData(replyText),
       });
 
       reportSummary = {
@@ -197,9 +291,15 @@ router.post('/', chatRateLimiter, async (req, res, next) => {
       sessionId: conversation.sessionId,
       status: conversation.status,
       followUpCount: conversation.followUpCount,
+      maxFollowUps: env.maxFollowUps,
       messages: conversation.messages,
       notifications: conversation.notifications,
       report: reportSummary,
+      warnings,
+      redaction: {
+        applied: redaction.redacted,
+        categories: redaction.categories,
+      },
     });
   } catch (err) {
     next(err);
@@ -225,6 +325,7 @@ router.get('/:sessionId', async (req, res, next) => {
       sessionId: conversation.sessionId,
       status: conversation.status,
       followUpCount: conversation.followUpCount,
+      maxFollowUps: env.maxFollowUps,
       messages: conversation.messages,
       notifications: conversation.notifications,
     });
