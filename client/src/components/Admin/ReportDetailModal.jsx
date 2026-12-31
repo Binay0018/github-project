@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
   approveReport,
+  createNewIssueReport,
   fetchReportDetails,
+  linkMatchedIssueReport,
   rejectReport,
 } from '../../api/adminApi.js';
 
@@ -11,34 +13,59 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [severity, setSeverity] = useState('medium');
   const [component, setComponent] = useState('other');
 
+  function applyReportData(data) {
+    setReport(data.report);
+    setConversation(data.conversation);
+    setTitle(data.report.extracted?.title || '');
+    setSummary(data.report.extracted?.summary || '');
+    setSeverity(
+      data.report.adminReview?.severity ||
+        data.report.aiPrediction?.severity ||
+        'medium'
+    );
+    setComponent(
+      data.report.adminReview?.component ||
+        data.report.aiPrediction?.component ||
+        'other'
+    );
+  }
+
+  async function refreshDetails() {
+    try {
+      const data = await fetchReportDetails(reportId);
+      applyReportData(data);
+      return data;
+    } catch (err) {
+      setError(err.message);
+      return null;
+    }
+  }
+
   useEffect(() => {
+    let active = true;
     setLoading(true);
     setError('');
     fetchReportDetails(reportId)
       .then((data) => {
-        setReport(data.report);
-        setConversation(data.conversation);
-        setTitle(data.report.extracted?.title || '');
-        setSummary(data.report.extracted?.summary || '');
-        setSeverity(
-          data.report.adminReview?.severity ||
-            data.report.aiPrediction?.severity ||
-            'medium'
-        );
-        setComponent(
-          data.report.adminReview?.component ||
-            data.report.aiPrediction?.component ||
-            'other'
-        );
+        if (!active) return;
+        applyReportData(data);
       })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [reportId]);
 
   const canReview =
@@ -46,13 +73,38 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
     ['pending_review', 'approved'].includes(report.status) &&
     report.aiPrediction?.type !== 'question';
 
+  const duplicateMatch = report?.aiPrediction?.duplicateMatch;
+  const isDuplicateReview =
+    canReview &&
+    ['matched_closed_issue', 'duplicate_check_failed'].includes(
+      report.reviewReason
+    );
+  const hasMatchedIssue = Boolean(duplicateMatch?.matchedIssueNumber);
+
+  function editsPayload() {
+    return { title, summary, severity, component };
+  }
+
   async function handleApprove() {
     setError('');
+    setNotice('');
     setActionLoading(true);
     try {
-      await approveReport(reportId, { title, summary, severity, component });
+      const result = await approveReport(reportId, editsPayload());
       onUpdated();
-      onClose();
+      if (
+        result?.needsReview ||
+        result?.report?.status === 'pending_review'
+      ) {
+        await refreshDetails();
+        setNotice(
+          result?.reason === 'matched_closed_issue'
+            ? 'The matched GitHub issue is closed. Choose Create new issue or Link to matched issue.'
+            : 'Duplicate check could not be completed. Choose Create new issue or Link to matched issue.'
+        );
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -60,8 +112,46 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
     }
   }
 
+  async function handleCreateNewIssue() {
+    setError('');
+    setNotice('');
+    setActionLoading(true);
+    try {
+      const result = await createNewIssueReport(reportId, editsPayload());
+      onUpdated();
+      if (result?.needsReview || result?.report?.status === 'pending_review') {
+        await refreshDetails();
+        setNotice('Report is still awaiting review. Please retry.');
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setError(err.message);
+      await refreshDetails();
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleLinkMatchedIssue() {
+    setError('');
+    setNotice('');
+    setActionLoading(true);
+    try {
+      await linkMatchedIssueReport(reportId);
+      onUpdated();
+      onClose();
+    } catch (err) {
+      setError(err.message);
+      await refreshDetails();
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   async function handleReject() {
     setError('');
+    setNotice('');
     setActionLoading(true);
     try {
       await rejectReport(reportId);
@@ -86,6 +176,7 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
 
         {loading && <p className="modal-body">Loading report...</p>}
         {error && <div className="alert-error">{error}</div>}
+        {notice && <div className="alert-info">{notice}</div>}
 
         {!loading && report && (
           <div className="modal-body">
@@ -95,6 +186,9 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
               <span className="pill">
                 Confidence: {Math.round((report.aiPrediction?.confidence || 0) * 100)}%
               </span>
+              {report.reviewReason && report.reviewReason !== 'none' && (
+                <span className="pill">Review: {report.reviewReason}</span>
+              )}
               {report.github?.issueUrl && (
                 <a
                   href={report.github.issueUrl}
@@ -106,6 +200,47 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
                 </a>
               )}
             </div>
+
+            {(duplicateMatch?.isDuplicate || duplicateMatch?.matchedIssueNumber) && (
+              <div className="duplicate-box">
+                <h4>Duplicate Match</h4>
+                <p>
+                  <strong>Matched issue:</strong>{' '}
+                  {duplicateMatch.matchedIssueUrl ? (
+                    <a
+                      href={duplicateMatch.matchedIssueUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="issue-link"
+                    >
+                      #{duplicateMatch.matchedIssueNumber}
+                    </a>
+                  ) : (
+                    `#${duplicateMatch.matchedIssueNumber || 'N/A'}`
+                  )}
+                  {duplicateMatch.matchedIssueTitle
+                    ? ` — ${duplicateMatch.matchedIssueTitle}`
+                    : ''}
+                </p>
+                <p>
+                  <strong>Similarity:</strong>{' '}
+                  {Math.round((duplicateMatch.similarity || 0) * 100)}%
+                </p>
+                <p>
+                  <strong>GitHub state at check:</strong>{' '}
+                  {duplicateMatch.matchedIssueState || 'unknown'}
+                </p>
+                {duplicateMatch.comparisonVerdict && (
+                  <p>
+                    <strong>Gemini comparison:</strong>{' '}
+                    {duplicateMatch.comparisonVerdict}
+                    {duplicateMatch.comparisonReason
+                      ? ` — ${duplicateMatch.comparisonReason}`
+                      : ''}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="detail-grid">
               <label className="field-label">
@@ -196,7 +331,39 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
               </div>
             )}
 
-            {canReview && (
+            {isDuplicateReview ? (
+              <div className="modal-actions modal-actions-wrap">
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={handleReject}
+                  disabled={actionLoading}
+                >
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleLinkMatchedIssue}
+                  disabled={actionLoading || !hasMatchedIssue}
+                  title={
+                    hasMatchedIssue
+                      ? 'Link this report to the matched GitHub issue'
+                      : 'No matched issue is stored for this report'
+                  }
+                >
+                  {actionLoading ? 'Working...' : 'Link to matched issue'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleCreateNewIssue}
+                  disabled={actionLoading}
+                >
+                  {actionLoading ? 'Working...' : 'Create new issue'}
+                </button>
+              </div>
+            ) : canReview ? (
               <div className="modal-actions">
                 <button
                   type="button"
@@ -215,7 +382,7 @@ export default function ReportDetailModal({ reportId, onClose, onUpdated }) {
                   {actionLoading ? 'Syncing...' : 'Approve & Create GitHub Issue'}
                 </button>
               </div>
-            )}
+            ) : null}
           </div>
         )}
       </div>

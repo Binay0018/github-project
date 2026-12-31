@@ -59,6 +59,19 @@ export function approveReport(id, edits) {
   });
 }
 
+export function createNewIssueReport(id, edits) {
+  return request(`/api/admin/reports/${id}/create-new-issue`, {
+    method: 'POST',
+    body: JSON.stringify(edits || {}),
+  });
+}
+
+export function linkMatchedIssueReport(id) {
+  return request(`/api/admin/reports/${id}/link-matched-issue`, {
+    method: 'POST',
+  });
+}
+
 export function rejectReport(id) {
   return request(`/api/admin/reports/${id}/reject`, {
     method: 'POST',

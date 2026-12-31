@@ -1,8 +1,11 @@
 # AI Support System That Automatically Routes Bugs to GitHub
 
-An intelligent, production-minded support triage platform built with **React + Vite**, **Node.js + Express**, **MongoDB (Mongoose)**, **Google Gemini (`@google/genai`)**, and **GitHub Octokit**.
+An end-to-end support triage platform built with **React + Vite**, **Node.js + Express**, **MongoDB (Mongoose)**, **Google Gemini (`@google/genai`)**, and **GitHub Octokit**.
 
-It turns unstructured user support chats into validated, deduplication-ready GitHub issues—while enforcing PII redaction, prompt-injection boundaries, confidence-based human review, atomic idempotency, and HMAC-verified GitHub webhooks.
+> **Status Legend**
+> - **Working**: Built and verified by automated tests or build commands (see [Verification Outputs](#verification-outputs)). Note: server tests mock Mongoose models and Octokit so they do not hit live databases or external APIs.
+> - **Untested**: Code exists in the repository and passes syntax/build checks, but has not been executed against live MongoDB, Gemini, GitHub, or a browser.
+> - **Planned**: Not built yet (scheduled for upcoming phases).
 
 ---
 
@@ -14,11 +17,11 @@ It turns unstructured user support chats into validated, deduplication-ready Git
 - **AI:** Google Gemini API (`@google/genai`, model configured via `GEMINI_CHAT_MODEL`)
 - **GitHub:** Octokit REST API + Raw-Body HMAC SHA-256 Webhooks
 - **Auth:** `bcryptjs` + JWT in `HttpOnly` cookies
-- **Testing:** Node.js built-in test runner (`node --test`) + Supertest (mocked Octokit & Mongoose)
+- **Testing:** Node.js built-in test runner (`node --test`) + Supertest
 
 ---
 
-## System Architecture
+## Current Architecture (Built in Phases 1–4)
 
 ```mermaid
 flowchart LR
@@ -38,206 +41,148 @@ flowchart LR
 
 ---
 
-## Key Engineering Highlights
+## Feature Status Matrix
 
-- **PII & Secret Redaction Before Storage (`server/src/services/redactor.js`)**
-  Strips emails, GitHub PATs, Gemini/API keys, JWTs, Bearer tokens, and natural English/Hinglish password phrases (e.g., `"my password is ..."`, `"mera password ... hai"`) **before** saving to MongoDB or sending to Gemini/GitHub—while avoiding false positives on phrases like `"password reset is not working"`.
-- **Prompt-Injection Defense & Strict Schema Validation (`server/src/services/gemini.service.js`, `aiValidator.js`)**
-  Wraps user messages inside `<user_conversation>` data delimiters, enforces a hard cap of **3 follow-up questions**, answers product questions strictly from `server/src/docs/faq.md`, and validates every AI response with **Zod**.
-- **Two-Layer Idempotent GitHub Sync (`server/src/services/github.service.js`)**
-  1. **Atomic MongoDB Lock:** `Report.findOneAndUpdate` atomically transitions `approved` → `creating_issue` so concurrent approvals cannot race.
-  2. **Hidden Marker Recovery:** Every issue body embeds `<!-- idempotency-key: <uuid> -->`. Before creating an issue, the service searches GitHub for that marker so even a lost network response after issue creation will never produce a duplicate issue.
-- **Configurable Label & Assignee Routing (`server/src/config/routingMap.js`)**
-  Automatically maps severity (`priority:*`), component (`component:*`), and type (`bug` / `enhancement`), creates missing labels safely, and assigns issues via environment variables (`AUTH_ASSIGNEE`, `UI_ASSIGNEE`, etc.).
-- **Confidence-Based Human Review & Admin Dashboard**
-  Low-confidence reports (`confidence < CONFIDENCE_THRESHOLD`) stay in `pending_review` until an authenticated admin edits and approves or rejects them.
-- **Timing-Safe GitHub Webhooks (`server/src/services/webhook.service.js`)**
-  Verifies `X-Hub-Signature-256` against the raw request buffer using `crypto.timingSafeEqual`, validates repository owner/name, and handles `issues.closed` and `issues.reopened` idempotently—pushing an in-chat notification to the user when their issue is closed.
-
----
-
-## Project Structure
-
-```text
-github-project/
-├── client/
-│   ├── src/
-│   │   ├── api/
-│   │   │   ├── adminApi.js
-│   │   │   └── chatApi.js
-│   │   ├── components/
-│   │   │   ├── Admin/
-│   │   │   │   ├── AdminDashboard.css
-│   │   │   │   ├── AdminDashboard.jsx
-│   │   │   │   ├── AdminLogin.jsx
-│   │   │   │   └── ReportDetailModal.jsx
-│   │   │   └── ChatWidget/
-│   │   │       ├── ChatWidget.css
-│   │   │       └── ChatWidget.jsx
-│   │   ├── context/
-│   │   │   └── AuthContext.jsx
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── index.html
-│   ├── package.json
-│   └── vite.config.js
-├── server/
-│   ├── src/
-│   │   ├── config/
-│   │   │   ├── db.js
-│   │   │   ├── env.js
-│   │   │   └── routingMap.js
-│   │   ├── docs/
-│   │   │   └── faq.md
-│   │   ├── middleware/
-│   │   │   ├── auth.js
-│   │   │   ├── errorHandler.js
-│   │   │   └── rateLimiter.js
-│   │   ├── models/
-│   │   │   ├── AdminUser.js
-│   │   │   ├── Conversation.js
-│   │   │   └── Report.js
-│   │   ├── routes/
-│   │   │   ├── admin.routes.js
-│   │   │   ├── auth.routes.js
-│   │   │   ├── chat.routes.js
-│   │   │   └── webhook.routes.js
-│   │   ├── scripts/
-│   │   │   └── seedAdmin.js
-│   │   ├── services/
-│   │   │   ├── aiValidator.js
-│   │   │   ├── auth.service.js
-│   │   │   ├── gemini.service.js
-│   │   │   ├── github.service.js
-│   │   │   ├── redactor.js
-│   │   │   ├── report.service.js
-│   │   │   ├── retry.js
-│   │   │   └── webhook.service.js
-│   │   └── app.js
-│   ├── tests/
-│   │   ├── aiValidator.test.js
-│   │   ├── auth.test.js
-│   │   ├── githubSync.test.js
-│   │   ├── redactor.test.js
-│   │   ├── routingMap.test.js
-│   │   └── webhook.test.js
-│   ├── package.json
-│   └── server.js
-├── .env.example
-├── .gitignore
-└── README.md
-```
+| Feature | Status | Notes |
+| --- | --- | --- |
+| PII & Secret Redaction (`server/src/services/redactor.js`) | **Working** | 4/4 unit tests pass (emails, tokens, JWTs, English & Hinglish password phrases, false-positive guards). |
+| AI JSON Validation & Max-3 Follow-Up Cap (`server/src/services/aiValidator.js`) | **Working** | 4/4 unit tests pass (bug JSON, grounded FAQ, max-3 cap, invalid field rejection). |
+| Admin Auth: Seed, Login, Logout, `HttpOnly` Cookie, `requireAdmin` | **Working** | 4/4 tests pass via Supertest with mocked `AdminUser`. |
+| Label & Assignee Mapping (`server/src/config/routingMap.js`) | **Working** | 4/4 unit tests pass (`priority:*`, `component:*`, `bug`/`enhancement`, env assignees). |
+| Idempotent GitHub Issue Sync (`server/src/services/github.service.js`) | **Working** | 5/5 tests pass with mocked Octokit & `Report` (issue body marker, recovery, concurrent/repeat protection, question block, reject). |
+| GitHub Webhooks (`issues.closed`, `issues.reopened`, HMAC SHA-256) | **Working** | 3/3 tests pass via Supertest with mocked `Report` & `Conversation`. |
+| Live Gemini Triage & `faq.md` Q&A (`server/src/services/gemini.service.js`) | **Untested** | Code exists and syntax-checks; not yet run against live Gemini API. |
+| Chat API & MongoDB Persistence (`server/src/routes/chat.routes.js`) | **Untested** | Code exists and syntax-checks; not yet tested against live MongoDB or HTTP tests. |
+| Admin Dashboard Stats, Search, Filter, Pagination & Modal UI | **Untested** | Code exists and compiles in `npm run build`; not yet tested in a live browser against MongoDB. |
+| Chat Widget UI (`client/src/components/ChatWidget/ChatWidget.jsx`) | **Untested** | Code exists and compiles in `npm run build`; not yet tested interactively in a browser. |
+| Duplicate Detection via Embeddings (`gemini-embedding-2`, `IssueEmbedding`, `syncGitHubIssues.js`) | **Planned** | Not built yet (Phase 5). |
+| Webhook `issues.opened` / `issues.edited` Embedding Sync | **Planned** | Not built yet (Phase 5). |
+| AI Accuracy Dashboard, Ground-Truth Labeling & 50-Sample Eval Script | **Planned** | Not built yet (Phase 6). |
 
 ---
 
-## API Endpoints
+## API Endpoints & Status
 
 ### Public & Webhook Routes
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/health` | Server & MongoDB healthcheck |
-| `POST` | `/api/chat` | Send chat message (rate-limited, redacted, AI triaged) |
-| `GET` | `/api/chat/:sessionId` | Fetch conversation history & in-chat notifications |
-| `POST` | `/api/chat/:sessionId/notifications/read` | Mark in-chat notifications as read |
-| `POST` | `/api/webhooks/github` | Raw-body HMAC SHA-256 verified GitHub `issues` webhook |
+| Method | Endpoint | Status | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | **Untested** | Returns server & MongoDB connection state. |
+| `POST` | `/api/chat` | **Untested** | Rate-limited, redacts PII, calls Gemini triage. |
+| `GET` | `/api/chat/:sessionId` | **Untested** | Fetches conversation & notifications by UUID. |
+| `POST` | `/api/chat/:sessionId/notifications/read` | **Untested** | Marks in-chat notifications as read. |
+| `POST` | `/api/webhooks/github` | **Working** | Verified in `webhook.test.js` (HMAC SHA-256, `closed`, `reopened`, idempotency). |
 
 ### Admin Auth & Protected Dashboard Routes
-| Method | Endpoint | Auth | Description |
+| Method | Endpoint | Auth | Status | Notes |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/auth/login` | Public (rate-limited) | **Working** | Tested in `auth.test.js` (valid + invalid login). |
+| `POST` | `/api/auth/logout` | Public | **Working** | Tested in `auth.test.js`. |
+| `GET` | `/api/auth/me` | `requireAdmin` | **Working** | Tested in `auth.test.js` (200 & 401). |
+| `GET` | `/api/admin/reports` | `requireAdmin` | **Working (auth) / Untested (query)** | 401 guard tested in `auth.test.js`; live search/filter/pagination untested. |
+| `POST` | `/api/admin/reports/:id/approve` | `requireAdmin` | **Working (auth & service)** | 401 guard tested in `auth.test.js`; `approveAndSyncReport` service tested in `githubSync.test.js`. |
+| `POST` | `/api/admin/reports/:id/reject` | `requireAdmin` | **Working (service) / Untested (HTTP)** | `rejectReport` service tested in `githubSync.test.js`; HTTP route untested. |
+| `GET` | `/api/admin/stats` | `requireAdmin` | **Untested** | Code exists; not yet covered by tests. |
+| `GET` | `/api/admin/reports/:id` | `requireAdmin` | **Untested** | Code exists; not yet covered by tests. |
+| `GET` | `/api/admin/routing-map` | `requireAdmin` | **Untested** | Code exists; not yet covered by tests. |
+| `PATCH` | `/api/admin/reports/:id/label` | `requireAdmin` | **Planned** | Not built yet (Phase 6). |
+| `GET` | `/api/admin/accuracy` | `requireAdmin` | **Planned** | Not built yet (Phase 6). |
+
+---
+
+## Commands & Status
+
+| Command | Directory | Status | Notes |
 | --- | --- | --- | --- |
-| `POST` | `/api/auth/login` | Public (rate-limited) | Authenticate admin & set `HttpOnly` JWT cookie |
-| `POST` | `/api/auth/logout` | Public | Clear auth cookie |
-| `GET` | `/api/auth/me` | `requireAdmin` | Get current authenticated admin |
-| `GET` | `/api/admin/stats` | `requireAdmin` | Report counts & recent reports |
-| `GET` | `/api/admin/reports` | `requireAdmin` | Search, filter (`status`, `severity`, `type`), paginate |
-| `GET` | `/api/admin/reports/:id` | `requireAdmin` | Report details + conversation transcript |
-| `POST` | `/api/admin/reports/:id/approve` | `requireAdmin` | Edit fields, approve, and sync to GitHub |
-| `POST` | `/api/admin/reports/:id/reject` | `requireAdmin` | Reject a report without creating a GitHub issue |
-| `GET` | `/api/admin/routing-map` | `requireAdmin` | View label & assignee routing configuration |
+| `npm test` | `server/` | **Working** | 24/24 tests pass across 6 suites (mocked Mongoose & Octokit). |
+| `npm run build` | `client/` | **Working** | Vite production build succeeds (38 modules transformed). |
+| `npm run seed:admin` | `server/` | **Untested** | `seedAdminFromEnv()` logic passes in `auth.test.js`; CLI script not yet run against live MongoDB. |
+| `npm run dev` | `server/` & `client/` | **Untested** | Not yet run together as live servers against MongoDB/Gemini/GitHub. |
 
 ---
 
-## Local Setup & Installation
+## Verification Outputs
 
-### 1. Prerequisites
-- **Node.js 20+**
-- **MongoDB** (local instance or MongoDB Atlas)
-- **Google Gemini API Key**
-- **GitHub Personal Access Token** (with `repo` scope)
+### `cd server; npm test`
+```text
+> ai-bug-router-server@1.0.0 test
+> node --test tests/*.test.js
 
-### 2. Install Dependencies
-```powershell
-cd server; npm install
-cd ..\client; npm install
+▶ validateAiDecision
+  ✔ validates a well-formed bug JSON response (even with markdown fences) (2.8942ms)
+  ✔ validates a grounded question response (0.7679ms)
+  ✔ rejects need_info when followUpCount has already reached 3 (0.8161ms)
+  ✔ rejects invalid severity or confidence out of range (0.7905ms)
+✔ validateAiDecision (6.1517ms)
+▶ Admin authentication & protected routes
+  ✔ seeds initial admin from environment variables (270.7901ms)
+  ✔ logs in with valid credentials, sets HttpOnly cookie, accesses protected route, and logs out (542.518ms)
+  ✔ rejects invalid login credentials with 401 (469.174ms)
+  ✔ blocks unauthenticated access to protected admin routes (17.703ms)
+✔ Admin authentication & protected routes (1301.1398ms)
+▶ GitHub sync, idempotency, approval, and rejection
+  ✔ formats GitHub issue body with hidden idempotency marker (0.7572ms)
+  ✔ creates a GitHub issue with labels and assignees using mocked Octokit (1.3867ms)
+  ✔ recovers existing GitHub issue by idempotencyKey without creating a duplicate (0.4245ms)
+  ✔ prevents duplicate issues on concurrent or repeated approval requests (0.3794ms)
+  ✔ blocks questions from creating GitHub issues and supports rejecting reports (0.7528ms)
+✔ GitHub sync, idempotency, approval, and rejection (4.601ms)
+▶ redactSensitiveData
+  ✔ redacts emails, GitHub tokens, Gemini keys, and JWTs (3.3014ms)
+  ✔ redacts key=value and natural English password phrases (0.391ms)
+  ✔ redacts Hinglish password phrases (0.2843ms)
+  ✔ does NOT redact normal bug descriptions mentioning password (0.2346ms)
+✔ redactSensitiveData (5.6184ms)
+▶ routingMap
+  ✔ maps bug severity, component, and type to GitHub labels (1.7188ms)
+  ✔ prefers adminReview overrides when mapping labels (1.8474ms)
+  ✔ maps feature_request to enhancement without priority label (0.762ms)
+  ✔ maps component to configured assignee or empty array when unset (0.3912ms)
+✔ routingMap (6.414ms)
+▶ GitHub webhooks & signature verification
+  ✔ verifies valid HMAC SHA-256 signature and rejects invalid ones (1.0052ms)
+  ✔ rejects webhook requests with invalid signature (401) (30.0374ms)
+  ✔ handles issues.closed and issues.reopened idempotently (10.4913ms)
+✔ GitHub webhooks & signature verification (42.3195ms)
+ℹ tests 24
+ℹ suites 6
+ℹ pass 24
+ℹ fail 0
 ```
 
-### 3. Configure `.env`
-Copy `.env.example` to `.env` in the project root and configure your values:
+### `cd client; npm run build`
+```text
+> ai-bug-router-client@1.0.0 build
+> vite build
 
-| Variable | Description |
-| --- | --- |
-| `PORT` | Backend port (default `5000`) |
-| `CLIENT_URL` | Frontend origin for CORS (default `http://localhost:5173`) |
-| `MONGODB_URI` | MongoDB connection URI |
-| `GEMINI_API_KEY` | Google Gemini API key |
-| `GEMINI_CHAT_MODEL` | Chat model name (default `gemini-3.8-flash`) |
-| `GEMINI_EMBEDDING_MODEL` | Embedding model name (default `gemini-embedding-2`) |
-| `GITHUB_TOKEN` | GitHub PAT (`repo` scope) |
-| `GITHUB_OWNER` | GitHub repository owner or organization |
-| `GITHUB_REPO` | Target GitHub repository name |
-| `GITHUB_WEBHOOK_SECRET` | Secret configured on the GitHub webhook |
-| `AUTH_ASSIGNEE`, `UI_ASSIGNEE`, `API_ASSIGNEE`, `PAYMENTS_ASSIGNEE`, `OTHER_ASSIGNEE` | Optional GitHub usernames per component |
-| `CONFIDENCE_THRESHOLD` | Minimum confidence for auto-approval (default `0.75`) |
-| `JWT_SECRET` | Long random secret for signing admin JWTs |
-| `ADMIN_EMAIL` | Initial admin email for seeding |
-| `ADMIN_PASSWORD` | Initial admin password for seeding |
-| `AUTH_COOKIE_NAME` | Cookie name (default `admin_token`) |
-| `AUTH_COOKIE_SECURE` | `true` for HTTPS production, `false` for local HTTP |
-| `AUTH_COOKIE_SAME_SITE` | `lax`, `strict`, or `none` |
-| `AUTH_COOKIE_DOMAIN` | Optional cookie domain |
-| `AUTH_TOKEN_EXPIRES_IN` | JWT expiration (default `1d`) |
-| `AUTH_LOGIN_RATE_LIMIT` | Max login attempts per 15 min (default `10`) |
-
-### 4. Seed the Initial Admin Account
-```powershell
-cd server
-npm run seed:admin
-```
-
-### 5. GitHub Webhook Setup (Local Testing)
-1. Start a webhook proxy (e.g., [smee.io](https://smee.io) or `ngrok`) forwarding to `http://localhost:5000/api/webhooks/github`.
-2. In your GitHub repo **Settings → Webhooks → Add webhook**:
-   - **Payload URL:** Your proxy URL
-   - **Content type:** `application/json`
-   - **Secret:** Matches `GITHUB_WEBHOOK_SECRET` in `.env`
-   - **Events:** Select **Issues**
-
-### 6. Run the Application
-```powershell
-# Terminal 1 — Backend
-cd server; npm run dev
-
-# Terminal 2 — Frontend
-cd client; npm run dev
-```
-Open **http://localhost:5173** to use the Support Portal & Chat Widget, and click **Admin Dashboard** in the top navigation bar to sign in.
-
----
-
-## Testing & Verification
-
-```powershell
-# Run all 24 server unit & integration tests (Octokit and DB mocked)
-cd server
-npm test
-
-# Build frontend for production
-cd ..\client
-npm run build
+vite v6.4.6 building for production...
+transforming...
+✓ 38 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.42 kB │ gzip:  0.29 kB
+dist/assets/index-rYb4jxg0.css    7.04 kB │ gzip:  1.94 kB
+dist/assets/index-BkQgJpQn.js   242.15 kB │ gzip: 74.34 kB
+✓ built in 645ms
 ```
 
 ---
 
-## Roadmap (Upcoming Phases)
-- **Phase 5 — Duplicate Detection:** Embedding-based similarity search (`gemini-embedding-2`) against existing open/closed GitHub issues + first-time backfill script.
-- **Phase 6 — AI Accuracy Dashboard:** Ground-truth admin labeling, per-field accuracy, confidence-bucket analysis, false/missed duplicate tracking, and a 50-sample offline evaluation script.
+## Local Setup
+
+1. **Install dependencies:**
+   ```powershell
+   cd server; npm install
+   cd ..\client; npm install
+   ```
+2. **Configure `.env`:** Copy `.env.example` to `.env` in the project root and set `MONGODB_URI`, `GEMINI_API_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_WEBHOOK_SECRET`, `JWT_SECRET`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
+3. **Seed initial admin:**
+   ```powershell
+   cd server; npm run seed:admin
+   ```
+4. **Run locally:**
+   ```powershell
+   # Terminal 1
+   cd server; npm run dev
+   # Terminal 2
+   cd client; npm run dev
+   ```

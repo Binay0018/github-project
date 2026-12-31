@@ -77,6 +77,18 @@ export default function AdminDashboard() {
               <div className="stat-label">Rejected</div>
               <div className="stat-value">{stats.rejected}</div>
             </div>
+            <div className="stat-card">
+              <div className="stat-label">Duplicate Linked</div>
+              <div className="stat-value">{stats.duplicateLinked ?? 0}</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Duplicate Review</div>
+              <div className="stat-value">{stats.duplicateReviewPending ?? 0}</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Indexed Issues</div>
+              <div className="stat-value">{stats.indexedIssues ?? 0}</div>
+            </div>
           </div>
 
           {stats.recentReports?.length > 0 && (
@@ -133,6 +145,8 @@ export default function AdminDashboard() {
           <option value="pending_review">pending_review</option>
           <option value="approved">approved</option>
           <option value="creating_issue">creating_issue</option>
+          <option value="duplicate_linking">duplicate_linking</option>
+          <option value="duplicate_linked">duplicate_linked</option>
           <option value="synced">synced</option>
           <option value="closed">closed</option>
           <option value="rejected">rejected</option>
@@ -198,6 +212,15 @@ export default function AdminDashboard() {
                         className="issue-link"
                       >
                         #{r.github.issueNumber}
+                      </a>
+                    ) : r.aiPrediction?.duplicateMatch?.matchedIssueUrl ? (
+                      <a
+                        href={r.aiPrediction.duplicateMatch.matchedIssueUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="issue-link"
+                      >
+                        matched #{r.aiPrediction.duplicateMatch.matchedIssueNumber}
                       </a>
                     ) : (
                       '—'

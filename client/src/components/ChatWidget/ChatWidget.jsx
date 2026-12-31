@@ -18,6 +18,7 @@ export default function ChatWidget() {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [warnings, setWarnings] = useState([]);
   const messagesEndRef = useRef(null);
 
   // Restore existing conversation & check for issue-closed notifications
@@ -76,6 +77,7 @@ export default function ChatWidget() {
       }
       setMessages(data.messages || []);
       setNotifications(data.notifications || []);
+      setWarnings(data.warnings || []);
       setInput('');
     } catch (err) {
       setError(err.message);
@@ -89,6 +91,7 @@ export default function ChatWidget() {
     setSessionId('');
     setMessages([]);
     setNotifications([]);
+    setWarnings([]);
     setError('');
   }
 
@@ -136,11 +139,22 @@ export default function ChatWidget() {
             </div>
           )}
 
+          <div className="chat-safety-banner" role="note">
+            Please do not share passwords, OTPs, or secret tokens. Emails,
+            passwords, OTPs, and tokens are automatically redacted before saving
+            or sending.
+          </div>
+
+          {warnings.length > 0 && (
+            <div className="chat-redaction-warning" role="status">
+              {warnings.join(' ')}
+            </div>
+          )}
+
           <div className="chat-messages">
             {messages.length === 0 && (
               <p className="chat-empty">
-                Describe a bug, ask a question, or suggest a feature. Sensitive
-                emails, passwords, and tokens are automatically redacted.
+                Describe a bug, ask a question, or suggest a feature.
               </p>
             )}
 
